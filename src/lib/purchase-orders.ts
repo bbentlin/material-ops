@@ -25,7 +25,7 @@ export async function validatePurchaseOrderItems(
   }
 
   const newPartNumbers = items.flatMap((item) =>
-    item.kind === "new" ? [item.newMaterialPartNumber] : [];
+    item.kind === "new" ? [item.newMaterialPartNumber] : [],
   );
 
   if (new Set(newPartNumbers).size !== newPartNumbers.length) {

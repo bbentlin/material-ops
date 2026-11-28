@@ -4,6 +4,7 @@ import { logAudit } from "@/lib/audit";
 import { NextRequest, NextResponse } from "next/server";
 import { createPurchaseOrderSchema } from "@/lib/validations";
 import { broadcastChange } from "@/lib/realtime";
+import { validatePurchaseOrderItems } from "@/lib/purchase-orders";
 
 export async function GET(req: NextRequest) {
   const { error } = await requireAuth("VIEWER");
@@ -21,7 +22,7 @@ export async function GET(req: NextRequest) {
   if (search) {
     where.OR = [
       { orderNumber: { contains: search, mode: "insensitive" } },
-      { supplier: {constains: search, mode: "insensitive" } },
+      { supplier: {contains: search, mode: "insensitive" } },
       { notes: { contains: search, mode: "insensitive" } },
     ];
   }
@@ -56,90 +57,108 @@ export async function POST(req: NextRequest) {
   const { user, error } = await requireAuth("OPERATOR");
   if (error) return error;
 
-  const raw = await req.json();
+  let raw: unknown;
+  try {
+    raw = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
+
   const parsed = createPurchaseOrderSchema.safeParse(raw);
   if (!parsed.success) {
     return NextResponse.json(
       { error: parsed.error.issues[0].message },
-      { status: 400 }
+      { status: 400 },
     );
   }
-  const { supplier, notes, expectedDate, items } = parsed.data;
 
-  // Validate all materialIds exist
-  const materialIds = items.map((i: { materialId: string }) => i.materialId);
-  const materials = await prisma.material.findMany({
-    where: {
-      id: { in: materialIds },
-      deletedAt: null,
-    },
+  const { supplier, warehouseId, deliveryLocation, notes, expectedDate, items } =
+    parsed.data;
+
+  const warehouse = await prisma.warehouse.findUnique({
+    where: { id: warehouseId },
     select: { id: true },
   });
-  const validIds = new Set(materials.map((m) => m.id));
-  for (const item of items) {
-    if (!validIds.has(item.materialId)) {
-      return NextResponse.json(
-        { error: `Material ${item.materialId} not found`},
-        { status: 400 }
-      );
-    }
-    if (!item.quantity || item.quantity < 1) {
-      return NextResponse.json(
-        { error: "Each item must have a quantity >= 1" },
-        { status: 400 }
-      );
-    }
+  if (!warehouse) {
+    return NextResponse.json({ error: "Warehouse not found" }, { status: 400 });
   }
 
-  // Generate order number: PO-YYYYMMDD-XXX
-  const today = new Date();
-  const dateStr = today.toISOString().slice(0, 10).replace(/-/g, "");
-  const countToday = await prisma.purchaseOrder.count({
-    where: {
-      orderNumber: { startsWith: `PO-${dateStr}` },
-    },
-  });
-  const orderNumber = `PO-${dateStr}-${String(countToday + 1).padStart(3, "0")}`;
+  const itemError = await validatePurchaseOrderItems(items);
+  if (itemError) {
+    return NextResponse.json({ error: itemError }, { status: 400 });
+  }
 
-  const order = await prisma.purchaseOrder.create({
-    data: {
-      orderNumber,
-      supplier,
-      notes: notes || null,
-      expectedDate: expectedDate ? new Date(expectedDate) : null,
-      totalItems: items.reduce((sum: number, i: { quantity: number }) => sum + i.quantity, 0),
-      createdById: user!.id,
-      items: {
-        create: items.map((i: { materialId: string; quantity: number; unitPrice?: number | null }) => ({
-          materialId: i.materialId,
-          quantity: i.quantity,
-          unitPrice: i.unitPrice ?? null,
-        })),
-      },
-    },
-    include: {
-      items: {
-        include: {
-          material: { select: { name: true, partNumber: true } },
+  const datePrefix = `PO-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}`;
+  const countToday = await prisma.purchaseOrder.count({
+    where: { orderNumber: { startsWith: datePrefix } },
+  });
+  const orderNumber = `${datePrefix}-${String(countToday + 1).padStart(3, "0")}`;
+
+  try {
+    const order = await prisma.purchaseOrder.create({
+      data: {
+        orderNumber,
+        supplier,
+        warehouseId,
+        deliveryLocation: deliveryLocation || null,
+        notes: notes || null,
+        expectedDate: expectedDate ? new Date(`${expectedDate}T00:00:00.000Z`) : null,
+        totalItems: items.reduce((sum, item) => sum + item.quantity, 0),
+        createdById: user!.id,
+        items: {
+          create: items.map((item) =>
+            item.kind === "catalog"
+              ? {
+                  materialId: item.materialId,
+                  quantity: item.quantity,
+                  unitPrice: item.unitPrice ?? null,
+                }
+              : {
+                  materialId: null,
+                  newMaterialName: item.newMaterialName,
+                  newMaterialPartNumber: item.newMaterialPartNumber,
+                  newMaterialUnit: item.newMaterialUnit,
+                  quantity: item.quantity,
+                  unitPrice: item.unitPrice ?? null,
+                },
+          ),
         },
       },
-    },
-  });
+      include: {
+        warehouse: { select: { id: true, name: true, address: true } },
+        items: {
+          include: {
+            material: { select: { id: true, name: true, partNumber: true, unit: true } },
+          },
+        },
+      },
+    });
 
-  logAudit({
-    action: "CREATE_PO",
-    entity: "PURCHASE_ORDER",
-    entityId: order.id,
-    details: JSON.stringify({
-      orderNumber,
-      supplier,
-      itemCount: items.length,
-      totalItems: order.totalItems,
-    }),
-    userId: user!.id,
-  });
+    await logAudit({
+      action: "CREATE_PO",
+      entity: "PURCHASE_ORDER",
+      entityId: order.id,
+      userId: user!.id,
+      details: JSON.stringify({
+        orderNumber,
+        supplier,
+        itemCount: items.length,
+        totalItems: order.totalItems,
+      }),
+    });
 
-  await broadcastChange("purchase-orders");
+    await broadcastChange("purchase-orders");
+    return NextResponse.json(order, { status: 201 });
+  } catch (cause) {
+    const isUniqueConflict =
+      typeof cause === "object" &&
+      cause !== null &&
+      "code" in cause &&
+      cause.code === "P2002";
 
-  return NextResponse.json(order, { status: 201 });
+    return NextResponse.json(
+      { error: isUniqueConflict ? "Order number conflict; please retry" : "Failed to create purchase order" },
+      { status: isUniqueConflict ? 409 : 500 },
+    );
+  }
 }
