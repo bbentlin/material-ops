@@ -13,11 +13,27 @@ type MaterialOption = {
   unit: string;
 };
 
+type WarehouseOption = { id: string; name: string; address: string | null };
+
 type LineItem = {
+  kind: "catalog" | "new";
   materialId: string;
+  newMaterialName: string;
+  newMaterialPartNumber: string;
+  newMaterialUnit: string;
   quantity: number;
   unitPrice: number | null;
 };
+
+const emptyLine = (): LineItem => ({
+  kind: "catalog",
+  materialId: "",
+  newMaterialName: "",
+  newMaterialPartNumber: "",
+  newMaterialUnit: "pieces",
+  quantity: 1,
+  unitPrice: null,
+});
 
 type ExistingOrder = {
   id: string;
@@ -25,8 +41,13 @@ type ExistingOrder = {
   supplier: string;
   notes?: string | null;
   expectedDate?: string | null;
+  warehouseId?: string | null;
+  deliveryLocation?: string | null;
   items: {
-    materialId: string;
+    materialId: string | null;
+    newMaterialName: string | null;
+    newMaterialPartNumber: string | null;
+    newMaterialUnit: string | null;
     quantity: number;
     unitPrice: number | null;
   }[];
@@ -48,13 +69,30 @@ export default function PurchaseOrderModal({
     order?.expectedDate ? new Date(order.expectedDate).toISOString().slice(0, 10) : ""
   );
   const [items, setItems] = useState<LineItem[]>(
-    order?.items?.map((i) => ({
-      materialId: i.materialId,
-      quantity: i.quantity,
-      unitPrice: i.unitPrice ?? null,
-    })) || [{ materialId: "", quantity: 1, unitPrice: null }]
+    order?.items?.map((item) =>
+      item.materialId
+        ? {
+          ...emptyLine(),
+          kind: "catalog",
+          materialId: item.materialId,
+          quantity: item.quantity,
+          unitPrice: item.unitPrice ?? null,
+        }
+      : {
+        ...emptyLine(),
+        kind: "new",
+        newMaterialName: item.newMaterialName ?? "",
+        newMaterialPartNumber: item.newMaterialPartNumber ?? "",
+        newMaterialUnit: item.newMaterialUnit ?? "pieces",
+        quantity: item.quantity,
+        unitPrice: item.unitPrice ?? null,
+      },
+    ) ?? [emptyLine()],
   );
   const [materials, setMaterials] = useState<MaterialOption[]>([]);
+  const [warehouses, setWarehouses] = useState<WarehouseOption[]>([]);
+  const [warehouseId, setWarehouseId] = useState(order?.warehouseId ?? "");
+  const [deliveryLocation, setDeliveryLocation] = useState(order?.deliveryLocation ?? "");
   const [error, setError] = useState("");
   const [isPending, startTransition] = useTransition();
 
@@ -75,8 +113,15 @@ export default function PurchaseOrderModal({
       .catch(() => {});
   }, []);
 
+  useEffect(() => {
+    fetch("/api/warehouses")
+      .then((response) => (response.ok ? response.json() : []))
+      .then(setWarehouses)
+      .catch(() => {});
+  }, []);
+
   function addItem() {
-    setItems((prev) => [...prev, { materialId: "", quantity: 1, unitPrice: null }]);
+    setItems((prev) => [...prev, emptyLine()]);
   }
 
   function removeItem(idx: number) {
@@ -97,28 +142,79 @@ export default function PurchaseOrderModal({
     startTransition(async () => {
       setError("");
 
-      const validItems = items.filter((i) => i.materialId && i.quantity > 0);
       if (!supplier.trim()) {
         setError("Supplier is required");
         return;
       }
 
+      if (!warehouseId) {
+        setError("Select a warehouse");
+        return;
+      }
+
+      if (items.length === 0) {
+        setError("Add at least one line item");
+        return;
+      }
+
+      for (const item of items) {
+        if (item.quantity < 1) {
+          setError("Every line needs quantity of at least 1");
+          return;
+        }
+
+        if (item.kind === "catalog" && !item.materialId) {
+          setError("Select a catalog material or choose New Material");
+          return;
+        }
+
+        if (item.kind === "new") {
+          if (!item.newMaterialName.trim()) {
+            setError("New material name is required");
+            return;
+          }
+          if (!item.newMaterialPartNumber.trim()) {
+            setError("New material part number is required");
+            return;
+          }
+          if (!item.newMaterialUnit.trim()) {
+            setError("New material unit is required");
+            return;
+          }
+        }
+      }
+
       const payload = {
         supplier: supplier.trim(),
+        warehouseId,
+        deliveryLocation: deliveryLocation.trim() || null,
         notes: notes.trim() || null,
         expectedDate: expectedDate || null,
-        items: validItems.map((i) => ({
-          materialId: i.materialId,
-          quantity: i.quantity,
-          ...(i.unitPrice != null ? { unitPrice: i.unitPrice } : {}),
-        })),
+        items: items.map((item) =>
+          item.kind === "catalog"
+            ? {
+              kind: "catalog" as const,
+              materialId: item.materialId,
+              quantity: item.quantity,
+              ...(item.unitPrice != null ? { unitPrice: item.unitPrice } : {}),
+              }
+            : {
+            kind: "new" as const,
+            newMaterialName: item.newMaterialName.trim(),
+            newMaterialPartNumber: item.newMaterialPartNumber.trim(),
+            newMaterialUnit: item.newMaterialUnit.trim(),
+            quantity: item.quantity,
+            ...(item.unitPrice != null ? { unitPrice: item.unitPrice } : {}),
+            },
+        ),
       };
 
-      const url = isEdit ? `/api/purchase-orders/${order!.id}` : "/api/purchase-orders";
-      const method = isEdit ? "PATCH" : "POST";
+      const url = isEdit
+        ? `/api/purchase-orders/${order!.id}`
+        : "/api/purchase-orders";
 
       const res = await fetch(url, {
-        method,
+        method: isEdit ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
@@ -183,6 +279,34 @@ export default function PurchaseOrderModal({
           </div>
         </div>
 
+        <label className="flex flex-col gap-1 text-sm">
+          Warehouse
+          <select
+            className={inputClass}
+            value={warehouseId}
+            onChange={(event) => setWarehouseId(event.target.value)}
+            required
+          >
+            <option value="">Select warehouse...</option>
+            {warehouses.map((warehouse) => (
+              <option key={warehouse.id} value={warehouse.id}>
+                {warehouse.name}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="flex flex-col gap-1 text-sm">
+          Delivery location
+          <input
+            className={inputClass}
+            value={deliveryLocation}
+            onChange={(event) => setDeliveryLocation(event.target.value)}
+            maxLength={500}
+            placeholder="Dock, room, or receiving area"
+          />
+        </label>
+
         {/* Line Items */}
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between">
@@ -202,30 +326,83 @@ export default function PurchaseOrderModal({
             {items.map((item, idx) => (
               <div
                 key={idx}
-                className="flex flex-col gap-3 rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-800 sm:flex-row sm:items-start sm:gap-2 sm:p-2"
+                className="flex flex-col gap-3 rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-800"
               >
-                <select
-                  className={`${inputClass} text-sm sm:flex-1`}
-                  value={item.materialId}
-                  onChange={(e) => updateItem(idx, "materialId", e.target.value)}
-                  required
-                >
-                  <option value="">Select material...</option>
-                  {materials.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.partNumber} - {m.name}
-                    </option>
-                  ))}
-                </select>
-                <div className="grid grid-cols-2 gap-2 sm:flex sm:gap-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <select
+                    className={inputClass}
+                    value={item.kind}
+                    onChange={(event) => {
+                      const kind = event.target.value as "catalog" | "new";
+                      setItems((previous) =>
+                        previous.map((line, lineIndex) =>
+                          lineIndex === idx
+                            ? { ...emptyLine(), kind, quantity: line.quantity, unitPrice: line.unitPrice }
+                            : line,
+                        ),
+                      );
+                    }}
+                  >
+                    <option value="catalog">Existing Material</option>
+                    <option value="new">New Material</option>
+                  </select>
+
+                  {item.kind === "catalog" ? (
+                    <select
+                      className={inputClass}
+                      value={item.materialId}
+                      onChange={(event) => updateItem(idx, "materialId", event.target.value)}
+                      required
+                    >
+                      <option value="">Select material...</option>
+                      {materials.map((material) => (
+                        <option key={material.id} value={material.id}>
+                          {material.partNumber} - {material.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      className={inputClass}
+                      value={item.newMaterialName}
+                      onChange={(event) => updateItem(idx, "newMaterialName", event.target.value)}
+                      placeholder="New material name"
+                      required
+                    />
+                  )}
+                </div>
+
+                {item.kind === "new" && (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <input
+                      className={inputClass}
+                      value={item.newMaterialPartNumber}
+                      onChange={(event) =>
+                        updateItem(idx, "newMaterialPartNumber", event.target.value)
+                      }
+                      placeholder="Part number"
+                      required
+                    />
+                    <input
+                      className={inputClass}
+                      value={item.newMaterialUnit}
+                      onChange={(event) =>
+                        updateItem(idx, "newMaterialUnit", event.target.value)
+                      }
+                      placeholder="Unit"
+                      required
+                    />
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-2">
                   <input
                     type="number"
                     min={1}
-                    placeholder="Qty"
-                    className={`${inputClass} text-sm sm:w-20`}
+                    className={inputClass}
                     value={item.quantity}
-                    onChange={(e) =>
-                      updateItem(idx, "quantity", Math.max(1, Number(e.target.value)))
+                    onChange={(event) =>
+                      updateItem(idx, "quantity", Math.max(1, Number(event.target.value)))
                     }
                     required
                   />
@@ -233,23 +410,24 @@ export default function PurchaseOrderModal({
                     type="number"
                     min={0}
                     step={0.01}
-                    placeholder="Price"
-                    className={`${inputClass} text-sm sm:w-24`}
+                    className={inputClass}
                     value={item.unitPrice ?? ""}
-                    onChange={(e) =>
+                    onChange={(event) =>
                       updateItem(
                         idx,
                         "unitPrice",
-                        e.target.value ? Number(e.target.value) : null
+                        event.target.value ? Number(event.target.value) : null,
                       )
                     }
+                    placeholder="Unit price"
                   />
                 </div>
+
                 {items.length > 1 && (
                   <button
                     type="button"
                     onClick={() => removeItem(idx)}
-                    className="text-lg leading-none text-red-400 hover:text-red-600 sm:mt-1"
+                    className="self-end text-lg leading-none text-red-500"
                     title="Remove item"
                   >
                     ✕

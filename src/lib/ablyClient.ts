@@ -6,7 +6,6 @@ let client: Ably.Realtime | null = null;
 
 export function getAblyClient(): Ably.Realtime | null {
   if (typeof window === "undefined") return null;
-  if (!process.env.NEXT_PUBLIC_ABLY_KEY) return null;
 
   if (!client) {
     client = new Ably.Realtime({
@@ -14,5 +13,6 @@ export function getAblyClient(): Ably.Realtime | null {
       authMethod: "GET",
     });
   }
+
   return client;
 }

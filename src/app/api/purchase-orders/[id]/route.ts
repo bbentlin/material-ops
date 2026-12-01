@@ -19,6 +19,7 @@ export async function GET(
   const order = await prisma.purchaseOrder.findUnique({
     where: { id },
     include: {
+      warehouse: { select: { id: true, name: true, address: true } },
       createdBy: { select: { id: true, name: true, email: true } },
       approvedBy: { select: { id: true, name: true } },
       items: {
@@ -130,10 +131,19 @@ export async function PATCH(
       ...(body.expectedDate !== undefined
         ? {
           expectedDate: body.expectedDate
-            ? new Date(`${body.expectedDate}T00:00:00.0002`)
+            ? new Date(`${body.expectedDate}T00:00:00.000Z`)
             : null,
         }
       : {}),
+      ...(body.status === "APPROVED" ? { approvedById: user!.id } : {}),
+      ...(body.items
+        ? {
+            totalItems: body.items.reduce(
+              (sum, item) => sum + item.quantity,
+              0,
+            ),
+          }
+        : {}),
     };
 
     try {
@@ -196,7 +206,7 @@ export async function PATCH(
           orderId: updated.id,
           orderNumber: updated.orderNumber,
           supplier: updated.supplier,
-          previousStatus: updated.status,
+          previousStatus: existing.status,
           newStatus: updated.status,
           actorName: user!.name,
         });

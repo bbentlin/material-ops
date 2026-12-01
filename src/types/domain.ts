@@ -58,11 +58,14 @@ export type MaterialWithMovements = MaterialBase & {
 
 export type PurchaseOrderItem = {
   id: string;
-  materialId: string;
+  materialId: string | null;
+  newMaterialName: string | null;
+  newMaterialPartNumber: string | null;
+  newMaterialUnit: string | null;
   quantity: number;
   unitPrice: number | null;
   receivedQty: number;
-  material: { id: string; name: string; partNumber: string; unit: string };
+  material: { id: string; name: string; partNumber: string; unit: string } | null;
 };
 
 export type PurchaseOrder = {
@@ -70,6 +73,9 @@ export type PurchaseOrder = {
   orderNumber: string;
   status: PurchaseOrderStatus;
   supplier: string;
+  warehouseId: string | null;
+  warehouse: { id: string; name: string; address: string | null } | null;
+  deliveryLocation: string | null;
   notes?: string | null;
   expectedDate?: string | null;
   totalItems: number;

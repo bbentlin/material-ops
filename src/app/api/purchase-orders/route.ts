@@ -126,9 +126,18 @@ export async function POST(req: NextRequest) {
       },
       include: {
         warehouse: { select: { id: true, name: true, address: true } },
+        createdBy: { select: { id: true, name: true, email: true } },
+        approvedBy: { select: { id: true, name: true } },
         items: {
           include: {
-            material: { select: { id: true, name: true, partNumber: true, unit: true } },
+            material: {
+              select: {
+                id: true,
+                name: true,
+                partNumber: true,
+                unit: true,
+              },
+            },
           },
         },
       },
