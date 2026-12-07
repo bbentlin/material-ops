@@ -18,7 +18,14 @@ export async function GET() {
     recentPOs,
   ] = await Promise.all([
     prisma.material.findMany({
-      select: { id: true, name: true, partNumber: true, quantity: true, minQuantity: true },
+      where: { deletedAt: null },
+      select: {
+        id: true,
+        name: true,
+        partNumber: true,
+        quantity: true,
+        minQuantity: true,
+      },
     }),
     prisma.movement.findMany({
       where: { createdAt: { gte: thirtyDaysAgo } },
@@ -106,6 +113,11 @@ export async function GET() {
    critical,
    healthPercent: total > 0 ? Math.round((healthy / total) * 100) : 100,
   };
+
+  const activeMaterialIds = new Set(allMaterials.map((material) => material.id));
+  const activeMovements = recentMovements.filter((movement) =>
+    activeMaterialIds.has(movement.materialId),
+  );
 
   return NextResponse.json({
    poSummary,

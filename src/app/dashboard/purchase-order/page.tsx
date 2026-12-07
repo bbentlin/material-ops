@@ -397,12 +397,12 @@ export default function PurchaseOrdersPage() {
                             >
                               <span className="min-w-0 wrap-break-word">
                                 <span className="font-mono text-gray-400 dark:text-gray-500">
-                                  {item.material.partNumber}
+                                  {item.material?.partNumber ?? item.newMaterialPartNumber ?? "—"}
                                 </span>{" "}
-                                {item.material.name}
+                                {item.material?.name ?? item.newMaterialName ?? "Unknown material"}
                               </span>
                               <span className="shrink-0">
-                                {item.quantity} {item.material.unit}
+                                {item.quantity} {item.material?.unit ?? item.newMaterialUnit ?? "units"}
                               </span>
                             </div>
                           ))}
@@ -417,6 +417,12 @@ export default function PurchaseOrdersPage() {
                           {order.receivedAt && (
                             <div>Received: {new Date(order.receivedAt).toLocaleString()}</div>
                           )}
+                          <div className="text-gray-600 dark:text-gray-400">
+                            <strong>Warehouse:</strong> {order.warehouse?.name ?? "Not specified"}
+                          </div>
+                          <div className="text-gray-600 dark:text-gray-400">
+                            <strong>Delivery location:</strong> {order.deliveryLocation ?? "Not specified"}
+                          </div>
                         </div>
                       </div>
                     )}
@@ -545,30 +551,36 @@ export default function PurchaseOrdersPage() {
                                       </tr>
                                     </thead>
                                     <tbody>
-                                      {order.items.map((item) => (
-                                        <tr
-                                          key={item.id}
-                                          className="border-t border-gray-100 dark:border-gray-700"
-                                        >
-                                          <td className="py-1.5 text-gray-700 dark:text-gray-300">
-                                            <span className="font-mono text-gray-400 dark:text-gray-500">
-                                              {item.material.partNumber}
-                                            </span>{" "}
-                                            {item.material.name}
-                                          </td>
-                                          <td className="py-1.5 text-right text-gray-700 dark:text-gray-300">
-                                            {item.quantity} {item.material.unit}
-                                          </td>
-                                          <td className="py-1.5 text-right text-gray-500 dark:text-gray-400">
-                                            {item.unitPrice != null ? "$" + item.unitPrice.toFixed(2) : "-"}
-                                          </td>
-                                          {order.status === "RECEIVED" && (
-                                            <td className="py-1.5 text-right text-green-600 dark:text-green-400">
-                                              {item.receivedQty}
+                                      {order.items.map((item) => {
+                                        const name = item.material?.name ?? item.newMaterialName ?? "Unknown material";
+                                        const partNumber = 
+                                          item.material?.partNumber ?? item.newMaterialPartNumber ?? "";
+                                        const unit = item.material?.unit ?? item.newMaterialUnit ?? "units";
+
+                                        return (
+                                          <tr key={item.id} className="border-t border-gray-100 dark:border-gray-700">
+                                            <td className="py-1.5 text-gray-700 dark:text-gray-300">
+                                              {partNumber && (
+                                                <span className="font-mono text-gray-400 dark:text-gray-500">
+                                                  {partNumber}
+                                                </span>
+                                              )}{" "}
+                                              {name}
                                             </td>
-                                          )}
-                                        </tr>
-                                      ))}
+                                            <td className="py-1.5 text-right text-gray-700 dark:text-gray-300">
+                                              {item.quantity} {unit}
+                                            </td>
+                                            <td className="py-1.5 text-right text-gray-500 dark:text-gray-400">
+                                              {item.unitPrice != null ? `$${item.unitPrice.toFixed(2)}` : "-"}
+                                            </td>
+                                            {order.status === "RECEIVED" && (
+                                              <td className="py-1.5 text-right text-green-600 dark:text-green-400">
+                                                {item.receivedQty}
+                                              </td>
+                                            )}
+                                          </tr>
+                                        );
+                                      })}
                                     </tbody>
                                   </table>
                                 </div>
